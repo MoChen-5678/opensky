@@ -130,6 +130,32 @@
   stroke-linejoin: round;
   stroke-width: 7;
 }
+/* In this logo the curved tip is at t=5/11 of the quadratic segment.
+   In the 34px pointer viewBox, including the outer half stroke, that is
+   (18.810, 1.076) CSS px. Keep this point fixed during rotation and tap. */
+.windows-overlay .pointer {
+  --tip-x: 18.81px;
+  --tip-y: 1.076px;
+  margin: calc(-1 * var(--tip-y)) 0 0 calc(-1 * var(--tip-x));
+  animation-name: pointer-fade;
+}
+.windows-overlay .pointer svg {
+  display: block;
+  transform-origin: var(--tip-x) var(--tip-y);
+}
+/* The label uses a different viewBox and stroke. Offset before rotation
+   so the same tip touches the target on either side of the label. */
+.windows-overlay .label svg {
+  transform: rotate(180deg) translate(0.026px, -0.2684px);
+}
+.windows-overlay .label.below svg {
+  transform: translate(0.026px, -0.2684px);
+}
+@keyframes pointer-fade {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes tap {
   50% {
     transform: rotate(-38deg) scale(0.78);
@@ -137,6 +163,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .pointer,
+  .windows-overlay .pointer,
   .pointer.tap svg {
     animation: none;
     transition: none;

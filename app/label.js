@@ -13,11 +13,11 @@ function pointer() {
   svg.innerHTML = '<path d="M18 87 65 29q4-5 7 1l37 57-38-24z"/>';
   return svg;
 }
-function placeLabel(el, step) {
+function placeLabel(el, step, point) {
   const label = bubble(step.text);
   el.replaceChildren(label, pointer());
-  const x = (step.x * innerWidth) / 1000;
-  const y = (step.y * innerHeight) / 1000;
+  const x = point?.x ?? (step.x * innerWidth) / 1000;
+  const y = point?.y ?? (step.y * innerHeight) / 1000;
   const w = label.offsetWidth;
   const h = label.offsetHeight;
   const offset = 38;

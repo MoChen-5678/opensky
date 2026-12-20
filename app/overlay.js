@@ -1,6 +1,8 @@
 // Corner shapes follow the system, as in Opensky's other windows.
 if (!/Mac/.test(navigator.platform))
   document.documentElement.classList.add("win");
+const physicalOverlay = navigator.platform.startsWith("Win");
+if (physicalOverlay) document.documentElement.classList.add("windows-overlay");
 const place = (el, left, top, width, height) =>
   Object.assign(el.style, {
     left: left + "px",
@@ -34,16 +36,35 @@ function drawLine(el, x, y, w, h) {
 // Opensky's own pointer, the peak of its logo. The tip is the exact place. It
 // glides there from where it last was, and dips as it presses.
 let peak;
-function movePointer({ x, y, slow }) {
-  const at = `translate(${(x * innerWidth) / 1000}px, ${(y * innerHeight) / 1000}px)`;
+function localPoint(step) {
+  if (step.pixelPoint && physicalOverlay) {
+    const p = step.pixelPoint;
+    return {
+      x: p.x / devicePixelRatio,
+      y: p.y / devicePixelRatio,
+      w: (p.w || 0) / devicePixelRatio,
+      h: (p.h || 0) / devicePixelRatio,
+    };
+  }
+  return {
+    x: (step.x * innerWidth) / 1000,
+    y: (step.y * innerHeight) / 1000,
+    w: ((step.w || 0) * innerWidth) / 1000,
+    h: ((step.h || 0) * innerHeight) / 1000,
+  };
+}
+function movePointer(step) {
+  const { slow } = step;
+  const { x, y } = localPoint(step);
+  const at = "translate(" + x + "px, " + y + "px)";
   if (!peak?.isConnected) {
     peak = document.createElement("div");
     peak.innerHTML =
       '<svg viewBox="12 20 102 80"><path d="M18 87 65 29q4-5 7 1l37 57-38-24z"/></svg>';
     peak.className = "pointer";
     document.body.append(peak);
-    // The first time, it comes up from a little below.
-    peak.style.transform = at + " translate(40px, 60px)";
+    // The first Windows mark starts directly at its target.
+    peak.style.transform = physicalOverlay ? at : at + " translate(40px, 60px)";
     void peak.offsetWidth;
   }
   peak.className = slow ? "pointer slow" : "pointer";
@@ -70,14 +91,11 @@ sky.on("mark", (s) => {
     return;
   }
   const el = add(s.action);
-  const x = (s.x * innerWidth) / 1000;
-  const y = (s.y * innerHeight) / 1000;
+  const { x, y, w, h } = localPoint(s);
   if (s.action === "label") {
     place(el, x, y, 0, 0);
-    return placeLabel(el, s);
+    return placeLabel(el, s, { x, y });
   }
-  const w = ((s.w || 0) * innerWidth) / 1000;
-  const h = ((s.h || 0) * innerHeight) / 1000;
   if (s.action === "line") drawLine(el, x, y, w, h);
   else drawBox(el, x, y, w, h);
   if (s.text) placeCaption(el, s.text);

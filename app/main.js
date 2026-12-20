@@ -95,6 +95,7 @@ const {
   watchActiveWindow,
 } = require("./visibility");
 const { Pointer, Unseen } = require("./pointer");
+const { displayPixels, gridPixel } = require("./desktop-geometry");
 const { Guard, needsReview, needsFocus } = require("./controls/guard");
 const { Answer } = require("./controls/answer");
 const {
@@ -321,11 +322,10 @@ const guard = new Guard({
     const display = shared();
     if (mac) return display.bounds;
     if (linux && display.scaleFactor !== 1) return null;
-    return linux
-      ? display.bounds
-      : screen.dipToScreenRect(null, display.bounds);
+    return linux ? display.bounds : displayPixels(screen, driver, display);
   },
   showLabel: mark,
+  precisePointing: process.platform === "win32",
   read: () => media("frame"),
   front: frontApp,
   approve: async (proposal) => {
@@ -1222,10 +1222,13 @@ const cursor = () =>
 // using their mouse. On Linux it still drives the only one there is, and
 // moving that takes over.
 const ownPointer = !linux;
+const winPixels = process.platform === "win32" && !!driver.cursorPixels;
+const sharedPixels = () => displayPixels(screen, driver, shared());
 const pointer = new Pointer({
   driver,
-  cursor: () => screen.getCursorScreenPoint(),
-  toScreen: (p) => (mac ? p : screen.dipToScreenPoint(p)),
+  cursor: () =>
+    winPixels ? driver.cursorPixels() : screen.getCursorScreenPoint(),
+  toScreen: (p) => (mac || winPixels ? p : screen.dipToScreenPoint(p)),
 });
 const tookMouse = (from, to) =>
   !ownPointer && movedDuringAction(config.pointerMode, from, to);
@@ -1346,11 +1349,24 @@ async function takeMedia(kind, arg) {
     ui("media", { id, kind, arg, fresh: driver.gnome && kind === "record" });
   });
 }
+// The transparent window itself may be one DIP larger than its monitor.
+// Send local offsets only. Keep native screen origins in the main process.
+function overlayPixels(bounds, step) {
+  const point = gridPixel({ ...bounds, x: 0, y: 0 }, step);
+  if (step.action === "line" || step.action === "box") {
+    point.w = (step.w * bounds.width) / 1000;
+    point.h = (step.h * bounds.height) / 1000;
+  }
+  return { ...step, pixelPoint: point };
+}
 function mark(s) {
   if (!overlay || overlay.isDestroyed()) return;
   if (!overlay.isVisible()) overlay.setBounds(shared().bounds);
   overlay.showInactive();
-  overlay.webContents.send("mark", s);
+  overlay.webContents.send(
+    "mark",
+    winPixels && s.action !== "numbers" ? overlayPixels(sharedPixels(), s) : s,
+  );
   clearTimeout(clearMarks);
   clearTimeout(pointerTimer);
   if (s.action !== "numbers") clearMarks = setTimeout(clearOverlay, 7000);
@@ -1369,7 +1385,11 @@ async function showPointer({ x, y }) {
   overlay.setContentProtection(true);
   overlay.showInactive();
   const slow = !!config.slow;
-  overlay.webContents.send("mark", { action: "pointer", x, y, slow });
+  const step = { action: "pointer", x, y, slow };
+  overlay.webContents.send(
+    "mark",
+    winPixels ? overlayPixels(sharedPixels(), step) : step,
+  );
   await delay(slow ? 720 : 220);
 }
 function tapPointer() {
@@ -1768,14 +1788,21 @@ async function execute(steps, localOnly, resolveStep) {
         tapPointer();
         return clicking(place);
       };
+      // Keep visibility checks in DIPs. Native movement, clipping, clicking
+      // and restoration all use the same physical coordinate system.
+      const destination = winPixels
+        ? p
+          ? gridPixel(sharedPixels(), s)
+          : driver.cursorPixels()
+        : at;
       if (p && pointerInput) {
-        await pointer.borrow(at, before.verify ?? check, send);
+        await pointer.borrow(destination, before.verify ?? check, send);
         arrived = true;
       } else {
         await pointer.free(check);
         // Hovering only works while the real pointer stays there.
-        if (pointerInput) await send(pointer.toScreen(at));
-        else await driver.move(pointer.toScreen(at));
+        if (pointerInput) await send(pointer.toScreen(destination));
+        else await driver.move(pointer.toScreen(destination));
       }
     } else if (p) {
       const start = last;

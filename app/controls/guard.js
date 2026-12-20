@@ -133,6 +133,18 @@ const elsewhereNow = (from, to) =>
   (from.window !== to.window || !overlap(from.field, to.field));
 const keys = (step) => step.action === "type" || step.action === "press";
 
+// UI Automation hit-tests floor(origin + size/2) in physical pixels.
+// Convert that same pixel instead of rounding the centre to the public grid.
+function exactCenter(item) {
+  const { x, y, width, height } = item.target.control;
+  const fraction = (start, size) =>
+    (Math.floor(start + size / 2) - start) / size;
+  return {
+    x: item.left + item.w * fraction(x, width),
+    y: item.top + item.h * fraction(y, height),
+  };
+}
+
 class Guard {
   constructor({
     access,
@@ -141,6 +153,7 @@ class Guard {
     approve,
     patchMatches,
     showLabel,
+    precisePointing = false,
     delay = wait,
     reviewMode = () => "all",
     front = () => null,
@@ -156,6 +169,7 @@ class Guard {
       approve,
       patchMatches,
       showLabel,
+      precisePointing,
       delay,
       reviewMode,
       front,
@@ -405,8 +419,7 @@ class Guard {
     this.showLabel({
       action: "label",
       text: target.label,
-      x: item.x,
-      y: item.y,
+      ...(this.precisePointing ? exactCenter(item) : { x: item.x, y: item.y }),
     });
     return true;
   }
