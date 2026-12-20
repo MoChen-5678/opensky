@@ -1,4 +1,5 @@
 const { quickCommand } = require("./languages");
+const { chineseWheel } = require("./scroll-command");
 const { shortcut } = require("./shortcuts");
 const { windowsApps } = require("./windows-apps");
 const folders = ["desktop", "downloads", "documents", "pictures", "videos"];
@@ -150,6 +151,8 @@ function local(input, language, platform = process.platform) {
   const label = /^label ([\s\S]+)$/i.exec(input.trim());
   if (label) return { action: "label", text: label[1], x: 500, y: 400 };
   if (chineseCommands(language)) {
+    const wheel = chineseWheel(input);
+    if (wheel) return wheel;
     if (
       /^(?:打开|打開|开启|開啟) *(?:Google +)?Chrome[。！.!]?$/i.test(
         input.trim(),
@@ -244,7 +247,7 @@ class LocalCommands {
         spoken(input),
       ) ||
         (chineseCommands(language) &&
-          /^(?:再滚动一点|再滾動一點|再捲動一點)[。！？.!?]?$/.test(
+          /^(?:再|继续|繼續)(?:滚动|滾動|捲動|滑动?|滑動|划动?|劃動)(?:一点点?|一點點?|一下)[。！？.!?]?$/.test(
             input.trim(),
           )))
     )

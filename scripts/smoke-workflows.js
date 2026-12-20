@@ -16,8 +16,29 @@ module.exports = async function testReplay({ bar, driver, send, check }) {
     trusted: systemPreferences.isTrustedAccessibilityClient,
   };
   const scrolls = [];
+  const windows = {};
   let frame = 0;
   try {
+    if (process.platform === "win32") {
+      // Keep the real foreground window and cursor out of the synthetic
+      // replay. Report a moving pointer inside one visible document.
+      const { displayPixels } = require("../app/desktop-geometry");
+      const area = displayPixels(screen, driver, screen.getPrimaryDisplay());
+      const document = 7n;
+      const mock = {
+        active: () => document,
+        passing: () => false,
+        clientPixels: () => area,
+        windowAtPixels: () => document,
+        cursorPixels: () => ({
+          x: area.x + (frame >= 2 ? 180 : 100),
+          y: area.y + Math.floor(area.height / 2),
+        }),
+        click: () => assert.fail("scroll attempted to click"),
+      };
+      for (const key of Object.keys(mock)) windows[key] = driver[key];
+      Object.assign(driver, mock);
+    }
     driver.scroll = (dy) => scrolls.push(dy);
     driver.move = () => assert.fail("unexpected pointer movement");
     Guard.prototype.map = async () => [];
@@ -60,7 +81,14 @@ module.exports = async function testReplay({ bar, driver, send, check }) {
       assert.deepEqual(scrolls, [600, 600]);
     }
     console.log("A moving mouse pauses a workflow only on Linux");
+    if (process.platform === "win32") {
+      await send("往上滑");
+      await check('said==="Done"');
+      assert.deepEqual(scrolls, [600, 600, -600]);
+      console.log("A Chinese upward command sends a local wheel action");
+    }
   } finally {
+    Object.assign(driver, windows);
     driver.scroll = original.scroll;
     driver.move = original.move;
     driver.focus = original.focus;

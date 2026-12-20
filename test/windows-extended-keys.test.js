@@ -19,9 +19,25 @@ require.cache[koffi] = {
   id: koffi,
   filename: koffi,
   loaded: true,
-  exports: { load: () => user32 },
+  exports: { load: () => user32, struct: (_, fields) => fields },
 };
 const driver = require("../app/native");
+test("the Windows driver only sends wheel records for scroll", () => {
+  for (const [amount, sign] of [
+    [-600, 1],
+    [600, -1],
+  ]) {
+    driver.scroll(amount);
+    assert.equal(sent.length, 1);
+    const input = sent.shift();
+    assert.equal(input.length, 5 * 40);
+    for (let i = 0; i < input.length; i += 40) {
+      assert.equal(input.readUInt32LE(i), 0);
+      assert.equal(input.readInt32LE(i + 16), sign * 120);
+      assert.equal(input.readUInt32LE(i + 20), 0x0800);
+    }
+  }
+});
 const events = () =>
   sent
     .splice(0)

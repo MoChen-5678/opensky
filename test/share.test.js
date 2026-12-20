@@ -22,7 +22,7 @@ require.cache[koffi] = {
   id: koffi,
   filename: koffi,
   loaded: true,
-  exports: { load: () => user32 },
+  exports: { load: () => user32, struct: (_, fields) => fields },
 };
 const { primaryScreen } = require("../app/native");
 const { createShare, primarySource, WorkScreen } = require("../app/share");

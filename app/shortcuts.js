@@ -58,7 +58,7 @@ function shortcut(text, platform) {
   );
   if (arrow) return press(arrow[1]);
   const scroll =
-    /^scroll (up|down)(?: (a (?:little(?: bit)?|bit)(?: more)?|more|again|\d+))?$/.exec(
+    /^(?:scroll|roll|(?:mouse )?wheel) (up|down)(?: (a (?:little(?: bit)?|bit)(?: more)?|more|again|\d+))?$/.exec(
       text,
     );
   if (scroll) {

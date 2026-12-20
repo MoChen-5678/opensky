@@ -1,5 +1,6 @@
 // Bind once. No shell or helper process on the input path.
 const ffi = require("koffi");
+const { wheelEvents } = require("./windows-scroll");
 const {
   windowsKeys,
   windowsKeyboard,
@@ -125,9 +126,14 @@ function quartz() {
 function windows() {
   const lib = ffi.load("user32.dll");
   const move = lib.func("int SetCursorPos(int, int)");
-  const mouse = lib.func(
-    "void mouse_event(uint32_t, uint32_t, uint32_t, uint32_t, uintptr_t)",
-  );
+  const point = ffi.struct("OpenskyScrollPoint", {
+    x: "int32_t",
+    y: "int32_t",
+  });
+  const windowAt = lib.func("WindowFromPoint", "void *", [point]);
+  const root = lib.func("void *GetAncestor(void *, uint32_t)");
+  const clientRect = lib.func("int GetClientRect(void *, void *)");
+  const clientToScreen = lib.func("int ClientToScreen(void *, void *)");
   const send = lib.func("uint32_t SendInput(uint32_t, const void *, int)");
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
@@ -162,6 +168,26 @@ function windows() {
   return {
     active,
     focus,
+    windowAtPixels(p) {
+      const handle = windowAt(p);
+      return handle && root(handle, 2);
+    },
+    clientPixels(handle) {
+      const rect = Buffer.alloc(16);
+      const origin = Buffer.alloc(8);
+      if (
+        !handle ||
+        !clientRect(handle, rect) ||
+        !clientToScreen(handle, origin)
+      )
+        return null;
+      return {
+        x: origin.readInt32LE(0),
+        y: origin.readInt32LE(4),
+        width: rect.readInt32LE(8),
+        height: rect.readInt32LE(12),
+      };
+    },
     // The taskbar has the keyboard for a moment while it moves between apps.
     passing(window) {
       const name = Buffer.alloc(64);
@@ -243,7 +269,12 @@ function windows() {
       if (send(size, events, 40) !== size)
         throw Error("Windows blocked input to this window.");
     },
-    scroll: (dy) => mouse(2048, 0, 0, -dy >>> 0, 0),
+    scroll(dy) {
+      const events = wheelEvents(dy);
+      const count = events.length / 40;
+      if (send(count, events, 40) !== count)
+        throw Error("Windows blocked input to this window.");
+    },
     key: (code, down) => key(code, down),
     type(value) {
       for (let i = 0; i < value.length; i++)

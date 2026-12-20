@@ -95,6 +95,7 @@ const {
   watchActiveWindow,
 } = require("./visibility");
 const { Pointer, Unseen } = require("./pointer");
+const { displayPixels, gridPixel } = require("./desktop-geometry");
 const { Guard, needsReview, needsFocus } = require("./controls/guard");
 const { Answer } = require("./controls/answer");
 const {
@@ -126,6 +127,7 @@ const {
   typeWindowsText,
   macText,
 } = require("./input-guard");
+const { scrollWindows } = require("./windows-scroll");
 const { language, translate } = require("./i18n");
 let locale = "en";
 const tr = (text, values) => translate(locale, text, values);
@@ -1426,7 +1428,7 @@ function alreadyThere(name) {
   );
 }
 // What the bar says while something happens. Never the words being typed.
-function doing({ action, text }) {
+function doing({ action, text, dy }) {
   if (action === "open")
     return tr("Opening {name}", {
       name: text.replace(/^\w/, (c) => c.toUpperCase()),
@@ -1439,7 +1441,7 @@ function doing({ action, text }) {
       right_click: "Clicking",
       type: "Typing",
       press: "Pressing keys",
-      scroll: "Scrolling",
+      scroll: dy < 0 ? "Scrolling up" : "Scrolling down",
       copy_region: "Taking a screenshot",
       record: "Recording",
     }[action] || "Working",
@@ -1560,6 +1562,7 @@ async function execute(steps, localOnly, resolveStep) {
     }
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
+    const winWheel = process.platform === "win32" && a === "scroll";
     const pointerInput = a.includes("click") || a === "scroll";
     physical = pointerInput || ["press", "type", "move", "open"].includes(a);
     if (voice && ownPointer && driver.typing()) guard.concurrent = true;
@@ -1593,10 +1596,10 @@ async function execute(steps, localOnly, resolveStep) {
         throw Error("Pointer outside the shared display.");
       s = { ...s, x, y };
     }
-    // Bind each key step before review. An earlier click may legitimately
+    // Bind key and Windows wheel steps before review. An earlier click may legitimately
     // select a window, but approval must never transfer to another one.
     const target =
-      a === "type" || a === "press"
+      a === "type" || a === "press" || winWheel
         ? await keyboardTarget(signal, check)
         : null;
     // A wait or a workflow lookup can separate the launch from the first
@@ -1630,7 +1633,7 @@ async function execute(steps, localOnly, resolveStep) {
     };
     // It arrives while the target is checked, and before any question.
     const shown =
-      ownPointer && s.x != null && (a === "move" || pointerInput)
+      ownPointer && !winWheel && s.x != null && (a === "move" || pointerInput)
         ? showPointer(s)
         : null;
     const before = localOnly
@@ -1755,7 +1758,28 @@ async function execute(steps, localOnly, resolveStep) {
           bounds.y +
           Math.min(bounds.height - 1, Math.round((s.y * bounds.height) / 1000)),
       };
-    if (ownPointer && (a === "move" || pointerInput)) {
+    if (winWheel) {
+      if (pointing) clearOverlay();
+      const at = p || (await check());
+      const covered = visibility.park(at);
+      if (covered) await delay(35);
+      const monitor = shared();
+      const display = displayPixels(screen, driver, monitor);
+      await scrollWindows({
+        driver,
+        pointer: new Pointer({ driver, cursor: driver.cursorPixels }),
+        window: target,
+        check: async () => {
+          await check();
+          await stays?.();
+        },
+        dy: s.dy,
+        display,
+        scale: monitor.scaleFactor,
+        explicit: p ? gridPixel(display, s) : null,
+        covered,
+      });
+    } else if (ownPointer && (a === "move" || pointerInput)) {
       // Without a place, it means where the person is pointing.
       const at = p || (await check());
       if (p) last = p;

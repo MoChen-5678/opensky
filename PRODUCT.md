@@ -468,6 +468,7 @@ Opensky understands many short requests by itself. They run at once, don’t nee
 | **CMD-3** | Built-in commands that you say or type run without a question, because you asked for exactly that. |
 | **CMD-4** | What comes after `type` is typed as it is, even if it looks like a command. |
 | **CMD-5** | “A little more” only works within 15 seconds of scrolling, and it scrolls the same way. |
+| **CMD-5a** | In Chinese, say “往上滑” or “往下滑” to scroll. “再往上滑一点” takes a smaller step. On Windows, leave the mouse over the pane you want to scroll. If the mouse is on the bar or outside the foreground window, Opensky aims inside the visible document. It pauses if the target changes. |
 | **CMD-6** | `open` only starts apps on a fixed list. Opensky never searches for a program by a name it was given. On Windows it checks Chrome’s standard system folders first, then the current user’s installation. |
 | **CMD-7** | “Press Command A” and “Press Command+A” mean the same local shortcut. A shortcut must end with exactly one key, which can have a name like “Page Down”. |
 
