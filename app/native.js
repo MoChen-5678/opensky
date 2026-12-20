@@ -137,6 +137,9 @@ function windows() {
   const strokes = countStrokes(held);
   const metric = lib.func("int GetSystemMetrics(int)");
   const clip = lib.func("int ClipCursor(const void *)");
+  const cursorPixel = lib.func("int GetCursorPos(void *)");
+  const monitorFrom = lib.func("void *MonitorFromRect(const void *, uint32_t)");
+  const monitorInfo = lib.func("int GetMonitorInfoW(void *, void *)");
   const affinity = lib.func(
     "int GetWindowDisplayAffinity(void *, _Out_ uint32_t *)",
   );
@@ -207,6 +210,30 @@ function windows() {
       clip(area);
     },
     unpin: () => clip(null),
+    monitorPixels({ x, y, width, height }) {
+      const box = Buffer.alloc(16);
+      [x, y, x + width, y + height].forEach((v, i) =>
+        box.writeInt32LE(v, i * 4),
+      );
+      const handle = monitorFrom(box, 0);
+      const info = Buffer.alloc(40);
+      info.writeUInt32LE(info.length);
+      if (!handle || !monitorInfo(handle, info)) return null;
+      const left = info.readInt32LE(4),
+        top = info.readInt32LE(8);
+      return {
+        x: left,
+        y: top,
+        width: info.readInt32LE(12) - left,
+        height: info.readInt32LE(16) - top,
+      };
+    },
+    cursorPixels() {
+      const point = Buffer.alloc(8);
+      if (!cursorPixel(point))
+        throw Error("Paused · The pointer moved off target");
+      return { x: point.readInt32LE(0), y: point.readInt32LE(4) };
+    },
     // The click also carries its own position.
     click(p, button, count) {
       const flag = button === "right" ? 8 : 2;

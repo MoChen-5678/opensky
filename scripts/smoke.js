@@ -830,10 +830,26 @@ app
     // An invisible larger window could still intercept desktop clicks.
     await run('over = false; closeSheet(); show("idle")');
     await check("innerWidth === 240 && innerHeight === 42");
-    assert.deepEqual(
-      [bar.getBounds().width, bar.getBounds().height],
-      [240, 42],
-    );
+    const frame = bar.getBounds();
+    const scale = screen.getDisplayMatching(frame).scaleFactor;
+    if (process.platform === "win32" && !Number.isInteger(scale)) {
+      // Electron rounds the two edges separately in DIPs. At 150% a 63px
+      // window at y=11px can report 43 DIPs. Check the actual outer edges.
+      const getRect = require("koffi")
+        .load("user32.dll")
+        .func("int GetWindowRect(void *, void *)");
+      const rect = Buffer.alloc(16);
+      assert.ok(getRect(bar.getNativeWindowHandle().readBigUInt64LE(), rect));
+      assert.deepEqual(
+        [
+          rect.readInt32LE(8) - rect.readInt32LE(0),
+          rect.readInt32LE(12) - rect.readInt32LE(4),
+        ],
+        [Math.round(240 * scale), Math.round(42 * scale)],
+      );
+    } else {
+      assert.deepEqual([frame.width, frame.height], [240, 42]);
+    }
     await run('finish({ kind: "reply", text: "مرحبا ".repeat(200) })');
     await check("innerHeight > 200 && innerHeight < 340 && innerWidth === 352");
     const reply = 'document.querySelector(".reply")';
