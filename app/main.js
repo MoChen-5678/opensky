@@ -95,8 +95,16 @@ const {
   watchActiveWindow,
 } = require("./visibility");
 const { Pointer, Unseen } = require("./pointer");
+const { createBrowser } = require("./browser");
+const {
+  browserCommand,
+  browserProposal,
+  browserMessage,
+} = require("./browser-commands");
+const browser = createBrowser();
 const { displayPixels, gridPixel } = require("./desktop-geometry");
 const { Guard, needsReview, needsFocus } = require("./controls/guard");
+const { bindScreen, jpeg, compositorDetail } = require("./controls/detail");
 const { Answer } = require("./controls/answer");
 const {
   frontApp,
@@ -656,12 +664,12 @@ function refreshSettings() {
 }
 // Handlers answer only Opensky's own bar and setup window, never a frame
 // inside them.
-const ours = (event) =>
-  setup?.owns(event) ||
-  (bar &&
-    !bar.isDestroyed() &&
-    event.sender === bar.webContents &&
-    event.senderFrame === bar.webContents.mainFrame);
+const fromBar = (event) =>
+  bar &&
+  !bar.isDestroyed() &&
+  event.sender === bar.webContents &&
+  event.senderFrame === bar.webContents.mainFrame;
+const ours = (event) => setup?.owns(event) || fromBar(event);
 function handle(name, fn) {
   setupHandler(name, (event, ...args) => {
     if (!ours(event)) throw Error("Unknown window.");
@@ -1157,6 +1165,7 @@ const sharing = createShare(async () => {
     : null;
 });
 function cancel() {
+  browser.cancel();
   // Whisper interrupts at speech onset, before we know the next command.
   guard.reset(numbers.active);
   disarm();
@@ -1294,7 +1303,9 @@ function arm() {
 }
 let requestId = 0;
 const requests = new Map();
-ipcMain.on("result", (_, id, value, error) => requests.get(id)?.(value, error));
+ipcMain.on("result", (event, id, value, error) => {
+  if (fromBar(event)) requests.get(id)?.(value, error);
+});
 async function capture() {
   const output = await driver.monitor();
   const shot = await driver.screenshot(output.name);
@@ -1315,7 +1326,8 @@ const media = (kind, arg) =>
 async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (compositor && kind !== "record") {
-    let img = await capture();
+    const img = await capture();
+    if (kind === "zoom") return compositorDetail(img, arg);
     const { width, height } = img.getSize();
     if (kind === "crop") {
       const x = Math.floor((width * arg.x) / 1000),
@@ -1329,9 +1341,7 @@ async function takeMedia(kind, arg) {
         })
         .toDataURL();
     }
-    if (Math.max(width, height) > 1440)
-      img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
-    return "data:image/jpeg;base64," + img.toJPEG(78).toString("base64");
+    return jpeg(img);
   }
   return new Promise((resolve, reject) => {
     const id = ++requestId;
@@ -1478,21 +1488,21 @@ function countInput() {
   }, 10);
   counting.unref?.();
 }
-async function act(steps, localOnly = false) {
+async function act(steps, localOnly = false, checkCapture) {
   validate(steps);
   if (!steps.every((s) => ["label", "line", "box", "wait"].includes(s.action)))
     acted = true;
-  return runBatch(steps, localOnly);
+  return runBatch(steps, localOnly, undefined, checkCapture);
 }
 // A workflow resolves names as the desktop changes. Keep ownership of the
 // desktop and the expected pointer for the entire sequence, including waits.
-async function runBatch(steps, localOnly, resolveStep) {
+async function runBatch(steps, localOnly, resolveStep, checkCapture) {
   if (executing === epoch || reviewing())
     throw Error("Paused · Another action is pending.");
   const token = (executing = epoch);
   countInput();
   try {
-    return await execute(steps, localOnly, resolveStep);
+    return await execute(steps, localOnly, resolveStep, checkCapture);
   } finally {
     if (executing === token) executing = undefined;
   }
@@ -1519,7 +1529,8 @@ async function keyboardTarget(signal, check, expected) {
   if (!target) throw Error("Paused · The target changed. Ask again.");
   return target;
 }
-async function execute(steps, localOnly, resolveStep) {
+async function execute(steps, localOnly, resolveStep, checkCapture) {
+  checkCapture?.();
   if (typedDuringVoice()) guard.concurrent = true;
   disarm();
   if (!localOnly) shortcuts.reset();
@@ -1534,6 +1545,7 @@ async function execute(steps, localOnly, resolveStep) {
     last = await cursor(),
     result = "";
   const check = async (reviewed = false) => {
+    checkCapture?.();
     if (token !== epoch) throw Error("Cancelled");
     // The question just closed. Its app may not have the keyboard back yet.
     if (reviewed && process.platform === "win32") await inFront(() => check());
@@ -1541,6 +1553,7 @@ async function execute(steps, localOnly, resolveStep) {
       throw Error(needsFocus);
     const current = await cursor();
     if (reviewed && !ownPointer) last = current;
+    checkCapture?.();
     if (token !== epoch) throw Error("Cancelled");
     if (
       tookMouse(last, current) ||
@@ -1630,6 +1643,7 @@ async function execute(steps, localOnly, resolveStep) {
       )
         throw Error(changed);
       await stays?.();
+      checkCapture?.();
     };
     // It arrives while the target is checked, and before any question.
     const shown =
@@ -1661,6 +1675,7 @@ async function execute(steps, localOnly, resolveStep) {
       };
     };
     const clicking = async (place) => {
+      checkCapture?.();
       const double = a === "double_click" ? 2 : 1;
       // Windows tells that a button went down, not how often.
       starts({ clicks: mac ? double : 1 });
@@ -1772,6 +1787,7 @@ async function execute(steps, localOnly, resolveStep) {
         check: async () => {
           await check();
           await stays?.();
+          checkCapture?.();
         },
         dy: s.dy,
         display,
@@ -1788,6 +1804,7 @@ async function execute(steps, localOnly, resolveStep) {
       if (pointerInput && visibility.park(at)) await delay(35);
       if (a.includes("click") && !localOnly) await guard.recheck(before, s);
       const send = (place) => {
+        checkCapture?.();
         if (a === "scroll") return driver.scroll(s.dy);
         tapPointer();
         return clicking(place);
@@ -1874,6 +1891,7 @@ async function execute(steps, localOnly, resolveStep) {
         async () => {
           await check();
           await stays?.();
+          checkCapture?.();
         },
         (ms) => {
           if (!localOnly && token === epoch) live?.typingPause?.(ms);
@@ -1965,12 +1983,27 @@ function connect() {
     cancel,
     shortcuts,
     workflow: (text) => {
+      if (browserCommand(text)) {
+        request = "";
+        return tr("Type browser commands in the bar.");
+      }
       request = text;
       acted = false;
       return isWorkflow(text) ? runWorkflow(text, true) : undefined;
     },
     observe: (frame, share = true) =>
       guard.observe(frame, share && config.shareControls === true),
+    bind: (frame) =>
+      bindScreen(frame, {
+        guard,
+        act,
+        shared,
+        reviewing,
+        reviewCount,
+        media,
+        patchMatches,
+      }),
+    zoom: (box, _frame, bound) => bound.zoom(box),
     point: (text) => guard.point(text, config.language),
     partial: (text) => ui("partial", text),
     numbers: (text) => {
@@ -2037,7 +2070,9 @@ function connect() {
     arm,
   }));
 }
-ipcMain.handle("settings", settings);
+ipcMain.handle("settings", (event) => {
+  if (ours(event)) return settings();
+});
 const links = {
   openai: "https://platform.openai.com/api-keys",
   google: "https://aistudio.google.com/apikey",
@@ -2292,10 +2327,71 @@ async function waitKeys(lifted, { signal, window, ...options }) {
   if (!now || (window && now !== window))
     throw Error("Paused · The target changed. Ask again.");
 }
+// These commands are typed directly into the bar. They never enter the
+// model conversation, workflow files, or the bar's retry path.
+async function runBrowser(command) {
+  if (reviewing()) return;
+  request = "";
+  stop();
+  const { signal } = guard;
+  const token = epoch;
+  busy = true;
+  ui("busy", true);
+  watchEscape();
+  countInput();
+  let hands = guard.hands();
+  const check = () => {
+    signal.throwIfAborted();
+    const now = guard.hands();
+    return (
+      token === epoch &&
+      hands.clicks === now.clicks &&
+      hands.strokes === now.strokes
+    );
+  };
+  try {
+    if (command.action === "invalid")
+      return finish(tr(browserMessage("refused")), "reply");
+    if (command.action === "open") await browser.open(command.url, { signal });
+    else if (command.action === "close") browser.close();
+    else
+      await browser.perform(command, {
+        signal,
+        check,
+        approve: async (control) => {
+          if (!check()) return false;
+          const accepted = await approve(browserProposal(control), tr, {
+            locale,
+            display: primary(),
+            anchor: layout.anchor(),
+            globalKeys: !driver.gnome,
+            onStop: () => stop(),
+            onVisible: (visible) => {
+              ui("review", visible);
+              visibility.review(visible);
+            },
+          });
+          // The answer belongs to this review. Any click or key after it
+          // invalidates the approval before dispatch in the isolated page.
+          hands = guard.hands();
+          return accepted === true && !signal.aborted;
+        },
+      });
+    if (token === epoch && !signal.aborted) finish(tr("Done"));
+  } catch (error) {
+    if (token !== epoch || signal.aborted) return;
+    finish(
+      tr(browserMessage(error?.code)),
+      error?.code === "cancelled" ? "note" : "reply",
+    );
+  }
+}
 ipcMain.on("command", (event, input) => {
-  if (event.sender !== bar?.webContents || typeof input !== "string") return;
+  if (!fromBar(event) || typeof input !== "string") return;
   if (!input.trim()) return;
   if (waylandOnly) return waylandCommand(event, input);
+  const command = browserCommand(input);
+  if (command) return runBrowser(command);
   request = input;
   return run(input);
 });
@@ -2349,6 +2445,8 @@ ipcMain.on("next", (event, act, updateRequest) => {
   );
 });
 async function run(input) {
+  if (browserCommand(input))
+    return end("note", tr("Type browser commands in the bar."));
   acted = false;
   const command = numberCommand(input, numbers.active, config.language);
   if (command === undefined) numbers.clear();
@@ -2469,6 +2567,7 @@ function windowFor(file, options) {
   return win;
 }
 function cleanup() {
+  browser.close();
   numbers.clear();
   guard.reset();
   epoch++;
